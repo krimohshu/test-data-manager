@@ -1,0 +1,4 @@
+acr_name    = "tdmacrmyteam01"
+location    = "uksouth"
+db_password = "change-me-use-a-pipeline-secret"
+api_keys    = ["key-for-ui-users", "key-for-pipelines"]

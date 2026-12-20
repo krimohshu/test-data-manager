@@ -1,0 +1,26 @@
+# Example: how an E2E test pipeline (Java/Playwright/Selenium...) uses the TDM.
+# 1. lease data for this run   2. run tests with it   3. hand it back (or mark consumed)
+# On a new release you can taint old data and carry valid data forward.
+variables:
+  - group: tdm                          # TDM_URL, TDM_API_KEY
+
+steps:
+  - script: |
+      python3 cli/tdm.py checkout customer -n 5 --by "run-$(Build.BuildId)" \
+        --release "$(APP_RELEASE)" --env sit --where tier=GOLD > $(Pipeline.Workspace)/testdata.json
+    displayName: Lease test data
+    env: { TDM_API_KEY: $(TDM_API_KEY) }
+
+  - script: mvn -B verify -Dtestdata.file=$(Pipeline.Workspace)/testdata.json
+    displayName: Run E2E tests
+
+  - script: |
+      IDS=$(python3 -c "import json;print(' '.join(str(r['id']) for r in json.load(open('$(Pipeline.Workspace)/testdata.json'))))")
+      python3 cli/tdm.py release $IDS --consumed
+    displayName: Mark data consumed
+    condition: always()
+    env: { TDM_API_KEY: $(TDM_API_KEY) }
+
+  # On a release that breaks old data shape:
+  # python3 cli/tdm.py taint --release R4 --reason "R5 changes account schema"
+  # python3 cli/tdm.py promote --release R4 --status available --to-release R5 --to-app-version 5.0.0

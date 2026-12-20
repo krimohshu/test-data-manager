@@ -1,0 +1,81 @@
+# CI/CD for the Test Data Manager.
+# Needs: an Azure Resource Manager service connection (AZURE_SC) and the infra from deploy/terraform.
+trigger:
+  branches: { include: [main] }
+pr:
+  branches: { include: [main] }
+
+variables:
+  AZURE_SC: 'tdm-azure'                 # service connection name
+  ACR_NAME: 'tdmacr'                    # from terraform output acr_name
+  RESOURCE_GROUP: 'rg-tdm'
+  CONTAINER_APP: 'ca-tdm'
+  IMAGE: '$(ACR_NAME).azurecr.io/tdm:$(Build.BuildId)'
+
+stages:
+  - stage: Test
+    jobs:
+      - job: test
+        pool: { vmImage: ubuntu-latest }
+        services:
+          postgres: postgres            # run API tests against real Postgres
+        steps:
+          - task: UsePythonVersion@0
+            inputs: { versionSpec: '3.13' }
+          - script: |
+              cd backend
+              pip install -r requirements-dev.txt
+              python -m pytest -q --junitxml=../test-results.xml
+            env:
+              DATABASE_URL: postgresql+psycopg://tdm:tdm@localhost:5432/tdm
+            displayName: API tests
+          - task: PublishTestResults@2
+            condition: always()
+            inputs: { testResultsFiles: test-results.xml }
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - script: cd frontend && npm ci && npm run build
+            displayName: UI build
+
+  - stage: Build
+    dependsOn: Test
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: image
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: AzureCLI@2
+            displayName: Build image in ACR (no Docker daemon needed)
+            inputs:
+              azureSubscription: $(AZURE_SC)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: az acr build -r $(ACR_NAME) -t tdm:$(Build.BuildId) -t tdm:latest .
+
+  - stage: Deploy
+    dependsOn: Build
+    jobs:
+      - deployment: deploy
+        environment: tdm                 # add approvals/checks on this environment if wanted
+        pool: { vmImage: ubuntu-latest }
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureCLI@2
+                  displayName: Roll out new revision
+                  inputs:
+                    azureSubscription: $(AZURE_SC)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update -n $(CONTAINER_APP) -g $(RESOURCE_GROUP) --image $(IMAGE)
+                      FQDN=$(az containerapp show -n $(CONTAINER_APP) -g $(RESOURCE_GROUP) --query properties.configuration.ingress.fqdn -o tsv)
+                      curl -fsS --retry 10 --retry-delay 6 https://$FQDN/api/health
+
+resources:
+  containers:
+    - container: postgres
+      image: postgres:17-alpine
+      ports: ['5432:5432']
+      env: { POSTGRES_USER: tdm, POSTGRES_PASSWORD: tdm, POSTGRES_DB: tdm }

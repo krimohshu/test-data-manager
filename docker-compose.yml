@@ -1,0 +1,22 @@
+# Local run: docker compose up --build   ->  http://localhost:8000  (UI)  /docs (API)
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tdm
+      POSTGRES_PASSWORD: tdm
+      POSTGRES_DB: tdm
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tdm"]
+      interval: 5s
+  tdm:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://tdm:tdm@db:5432/tdm
+      TDM_API_KEYS: ""            # comma-separated keys; empty = no auth (local only)
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  pgdata:

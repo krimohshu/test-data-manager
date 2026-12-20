@@ -1,0 +1,17 @@
+# Nightly housekeeping: delete tainted/consumed data older than 7 days and anything past its TTL.
+trigger: none
+schedules:
+  - cron: '0 2 * * *'
+    displayName: Nightly cleanup
+    branches: { include: [main] }
+    always: true
+
+variables:
+  - group: tdm                          # variable group with TDM_URL and TDM_API_KEY (secret)
+
+pool: { vmImage: ubuntu-latest }
+steps:
+  - script: python3 cli/tdm.py cleanup --older-than-days 7 --apply
+    env:
+      TDM_URL: $(TDM_URL)
+      TDM_API_KEY: $(TDM_API_KEY)

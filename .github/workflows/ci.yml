@@ -1,0 +1,34 @@
+# Lightweight CI on GitHub (Azure DevOps uses azure-pipelines.yml for build + deploy).
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: tdm, POSTGRES_PASSWORD: tdm, POSTGRES_DB: tdm }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tdm" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - name: API tests (PostgreSQL)
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://tdm:tdm@localhost:5432/tdm
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest -q
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: UI build
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Docker image build
+        run: docker build -t tdm:ci .
